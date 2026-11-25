@@ -1,20 +1,46 @@
 //! GRID filesystem access: shared entry types and local provider adapters.
 
+use std::ffi::OsString;
+use std::time::SystemTime;
 use std::{fmt, io};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(any(windows, test))]
+mod win32;
+#[cfg(windows)]
+pub mod windows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     File,
     Directory,
-    Symlink,
+    /// Redirects elsewhere (symbolic link, junction); never followed implicitly.
+    Link,
     Fifo,
     Socket,
     BlockDevice,
     CharDevice,
     Unknown,
+}
+
+/// A snapshot of one child. It may be stale as soon as it is returned.
+#[derive(Debug)]
+pub struct Entry<N> {
+    /// Native name, lossless; not necessarily valid Unicode.
+    pub name: OsString,
+    pub kind: EntryKind,
+    /// `Err` if the entry vanished or could not be inspected after being listed.
+    pub metadata: Result<Metadata<N>, Error>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Metadata<N> {
+    /// `None` means unknown, not zero. For a link, this is not the target's size.
+    pub size: Option<u64>,
+    pub modified: Option<SystemTime>,
+    /// Provider-specific details.
+    pub native: N,
 }
 
 /// Error categories. Deliberately carries no paths or names, so it is safe to log.
@@ -26,8 +52,12 @@ pub enum Error {
     NotFound,
     PermissionDenied,
     NotADirectory,
-    /// The target is a symbolic link, which is never followed implicitly.
-    Symlink,
+    /// The target is a link, which is never followed implicitly.
+    Link,
+    /// In use by another process.
+    Locked,
+    /// The device or network location cannot be reached.
+    Unavailable,
     Io(io::Error),
 }
 
@@ -38,7 +68,9 @@ impl fmt::Display for Error {
             Error::NotFound => f.write_str("not found"),
             Error::PermissionDenied => f.write_str("permission denied"),
             Error::NotADirectory => f.write_str("not a directory"),
-            Error::Symlink => f.write_str("symbolic link not followed"),
+            Error::Link => f.write_str("link not followed"),
+            Error::Locked => f.write_str("in use by another process"),
+            Error::Unavailable => f.write_str("location unavailable"),
             Error::Io(e) => write!(f, "I/O error: {e}"),
         }
     }

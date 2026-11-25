@@ -108,11 +108,14 @@ fn lists_only_immediate_children_including_hidden_with_metadata() {
     );
 
     let file = entries[1].metadata.as_ref().unwrap();
-    assert_eq!(file.size, 5);
-    assert_eq!(file.mode, 0o1640);
-    assert_eq!((file.uid, file.gid), (expected.uid(), expected.gid()));
+    assert_eq!(file.size, Some(5));
+    assert_eq!(file.native.mode, 0o1640);
+    assert_eq!(
+        (file.native.uid, file.native.gid),
+        (expected.uid(), expected.gid())
+    );
     assert_eq!(file.modified, Some(modified));
-    assert_eq!(file.links, 1);
+    assert_eq!(file.native.links, 1);
 }
 
 #[test]
@@ -157,19 +160,19 @@ fn symlinks_are_reported_and_never_followed() {
 
     let directory = Directory::open(&fixture.0).unwrap();
     let entries = list(&directory);
-    assert!(entries.iter().all(|e| e.kind == EntryKind::Symlink));
+    assert!(entries.iter().all(|e| e.kind == EntryKind::Link));
     let dangling = entries[0].metadata.as_ref().unwrap();
-    assert_eq!(dangling.size, "nowhere".len() as u64);
+    assert_eq!(dangling.size, Some("nowhere".len() as u64));
 
     for name in ["to_dir", "to_file", "dangling"] {
         assert!(matches!(
             directory.open_child(OsStr::new(name)),
-            Err(Error::Symlink)
+            Err(Error::Link)
         ));
     }
     for suffix in ["to_dir", "to_dir/", "to_dir/.", "to_dir//"] {
         assert!(
-            matches!(Directory::open(fixture.path(suffix)), Err(Error::Symlink)),
+            matches!(Directory::open(fixture.path(suffix)), Err(Error::Link)),
             "{suffix}"
         );
     }

@@ -2,7 +2,7 @@
 //!
 //! All calls block; do not call them on a UI thread.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,7 +11,7 @@ use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, fstat, openat, statat};
 use rustix::io::Errno;
 
-use crate::{EntryKind, Error};
+use crate::{EntryKind, Error, Metadata};
 
 /// An open directory handle.
 ///
@@ -24,21 +24,11 @@ pub struct Directory {
     fd: OwnedFd,
 }
 
-/// A snapshot of one child. It may be stale as soon as it is returned.
-#[derive(Debug)]
-pub struct Entry {
-    /// Native name bytes; not necessarily UTF-8.
-    pub name: OsString,
-    pub kind: EntryKind,
-    /// `Err` if the entry vanished or could not be inspected after being listed.
-    pub metadata: Result<Metadata, Error>,
-}
+pub type Entry = crate::Entry<Native>;
 
+/// Linux-specific metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Metadata {
-    /// For a symbolic link, the length of the link target, not of the target file.
-    pub size: u64,
-    pub modified: Option<SystemTime>,
+pub struct Native {
     /// Permission and set-id/sticky bits (`st_mode & 0o7777`).
     pub mode: u32,
     pub uid: u32,
@@ -79,9 +69,7 @@ impl Directory {
             // chooses the error category and grants no access.
             Err(e @ (Errno::NOTDIR | Errno::LOOP)) => {
                 match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-                    Ok(stat) if kind_of(file_type(&stat)) == EntryKind::Symlink => {
-                        Err(Error::Symlink)
-                    }
+                    Ok(stat) if kind_of(file_type(&stat)) == EntryKind::Link => Err(Error::Link),
                     _ => Err(io_error(e)),
                 }
             }
@@ -166,7 +154,7 @@ fn kind_of(file_type: FileType) -> EntryKind {
     match file_type {
         FileType::RegularFile => EntryKind::File,
         FileType::Directory => EntryKind::Directory,
-        FileType::Symlink => EntryKind::Symlink,
+        FileType::Symlink => EntryKind::Link,
         FileType::Fifo => EntryKind::Fifo,
         FileType::Socket => EntryKind::Socket,
         FileType::BlockDevice => EntryKind::BlockDevice,
@@ -177,16 +165,18 @@ fn kind_of(file_type: FileType) -> EntryKind {
 
 // `Stat` field types differ between architectures, hence the casts.
 #[allow(clippy::unnecessary_cast)]
-fn metadata_of(stat: &Stat) -> Metadata {
+fn metadata_of(stat: &Stat) -> Metadata<Native> {
     Metadata {
-        size: stat.st_size as u64,
+        size: Some(stat.st_size as u64),
         modified: system_time(stat.st_mtime as i64, stat.st_mtime_nsec as u32),
-        mode: stat.st_mode as u32 & 0o7777,
-        uid: stat.st_uid,
-        gid: stat.st_gid,
-        device: stat.st_dev as u64,
-        inode: stat.st_ino as u64,
-        links: stat.st_nlink as u64,
+        native: Native {
+            mode: stat.st_mode as u32 & 0o7777,
+            uid: stat.st_uid,
+            gid: stat.st_gid,
+            device: stat.st_dev as u64,
+            inode: stat.st_ino as u64,
+            links: stat.st_nlink as u64,
+        },
     }
 }
 
