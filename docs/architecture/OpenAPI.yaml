@@ -1,0 +1,3078 @@
+openapi: 3.1.0
+info:
+  title: GRID Private Cloud API
+  version: 1.0.0
+  summary: REST API for GRID File Manager cloud services
+  description: |
+    Machine-readable API contract for GRID File Manager and GRID Private Cloud.
+
+    Local filesystem operations, local indexing, and local database access are
+    handled by the native application and Rust Shared Core. They are not exposed
+    through this Cloud REST API.
+
+    Tenant identifiers are requested context, not authorization credentials.
+    Every tenant-scoped operation must authenticate the caller, resolve active
+    tenant membership on the server, and authorize the requested resource/action.
+    The initial release has no AI, embedding, or semantic-search API.
+  contact:
+    name: GRID API Engineering
+  license:
+    name: Proprietary
+servers:
+  - url: https://api-dev.grid.example/v1
+    description: Development placeholder; replace before deployment
+  - url: https://api-staging.grid.example/v1
+    description: Staging placeholder; replace before deployment
+  - url: https://api.grid.example/v1
+    description: Production placeholder; replace before deployment
+
+tags:
+  - name: Account
+  - name: Tenants
+  - name: Memberships
+  - name: Devices
+  - name: Quota and Usage
+  - name: Nodes
+  - name: Trash
+  - name: Uploads
+  - name: Downloads
+  - name: Versions
+  - name: Synchronization
+  - name: Sharing
+  - name: Audit
+
+security:
+  - OAuth2PKCE: [grid:cloud]
+
+paths:
+  /me:
+    get:
+      tags: [Account]
+      operationId: getCurrentUser
+      summary: Get current user profile
+      responses:
+        '200':
+          description: Current authenticated user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /me/tenants:
+    get:
+      tags: [Account]
+      operationId: listMyTenants
+      summary: List tenants available to current user
+      responses:
+        '200':
+          description: Tenant memberships available to the caller
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TenantMembershipSummary'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /me/sessions:
+    get:
+      tags: [Account]
+      operationId: listMySessions
+      summary: List active sessions and registered device sessions
+      responses:
+        '200':
+          description: Sessions visible to the current user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /me/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    delete:
+      tags: [Account]
+      operationId: revokeMySession
+      summary: Revoke a session
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants:
+    post:
+      tags: [Tenants]
+      operationId: createTenant
+      summary: Create a personal or organization tenant
+      description: Availability depends on account policy and launch scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+      responses:
+        '201':
+          description: Tenant created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Tenants]
+      operationId: getTenant
+      summary: Get tenant metadata
+      responses:
+        '200':
+          description: Tenant metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [Tenants]
+      operationId: updateTenant
+      summary: Update tenant profile
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+      responses:
+        '200':
+          description: Tenant updated
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Tenant'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/members:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Memberships]
+      operationId: listTenantMembers
+      summary: List tenant members
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Tenant membership page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/members/invitations:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Memberships]
+      operationId: inviteTenantMember
+      summary: Invite a member to tenant
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteMemberRequest'
+      responses:
+        '201':
+          description: Invitation created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Membership'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/members/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Memberships]
+      operationId: updateTenantMember
+      summary: Update member role or status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMembershipRequest'
+      responses:
+        '200':
+          description: Membership updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Membership'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [Memberships]
+      operationId: removeTenantMember
+      summary: Remove or revoke tenant membership
+      responses:
+        '204':
+          description: Membership removed or revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/devices:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Devices]
+      operationId: listDevices
+      summary: List registered tenant devices
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Device page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevicePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [Devices]
+      operationId: registerDevice
+      summary: Register the current GRID installation
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterDeviceRequest'
+      responses:
+        '201':
+          description: Device registered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Device'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/devices/{device_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/DeviceId'
+    get:
+      tags: [Devices]
+      operationId: getDevice
+      summary: Get device status
+      responses:
+        '200':
+          description: Device record
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Device'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [Devices]
+      operationId: updateDevice
+      summary: Update device metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDeviceRequest'
+      responses:
+        '200':
+          description: Device updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Device'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [Devices]
+      operationId: revokeDevice
+      summary: Revoke a registered device
+      responses:
+        '204':
+          description: Device revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/quota:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Quota and Usage]
+      operationId: getTenantQuota
+      summary: Get tenant quota and usage summary
+      responses:
+        '200':
+          description: Quota and usage
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Quota'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/usage:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Quota and Usage]
+      operationId: listTenantUsage
+      summary: List tenant usage events
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Usage event page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageEventPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Nodes]
+      operationId: listNodes
+      summary: List nodes in a folder or tenant root
+      parameters:
+        - name: parent_id
+          in: query
+          required: false
+          description: Omit to list the tenant root.
+          schema:
+            $ref: '#/components/schemas/ResourceId'
+        - name: node_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [file, folder]
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [name, size, created_at, updated_at]
+            default: name
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Node page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/folders:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Nodes]
+      operationId: createFolder
+      summary: Create a cloud folder
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFolderRequest'
+      responses:
+        '201':
+          description: Folder created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      tags: [Nodes]
+      operationId: getNode
+      summary: Get file or folder metadata
+      responses:
+        '200':
+          description: Node metadata
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags: [Nodes]
+      operationId: updateNode
+      summary: Rename or update supported node metadata
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNodeRequest'
+      responses:
+        '200':
+          description: Node updated
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [Nodes]
+      operationId: trashNode
+      summary: Move node to cloud trash or create tombstone
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Node moved to trash
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/move:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Nodes]
+      operationId: moveNode
+      summary: Move a node to another folder
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveNodeRequest'
+      responses:
+        '200':
+          description: Node moved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/search:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Nodes]
+      operationId: searchCloudMetadata
+      summary: Search cloud filenames and supported metadata
+      description: Full-text content search is not included in the initial API contract.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: parent_id
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ResourceId'
+        - name: node_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [file, folder]
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Search result page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/trash:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Trash]
+      operationId: listTrash
+      summary: List recoverable deleted nodes
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Trash page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/trash/{node_id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Trash]
+      operationId: restoreTrashedNode
+      summary: Restore node from cloud trash
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreNodeRequest'
+      responses:
+        '200':
+          description: Node restored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/trash/{node_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    delete:
+      tags: [Trash]
+      operationId: permanentlyPurgeTrashedNode
+      summary: Permanently purge a trashed node where policy permits
+      description: Irreversible operation. Must be restricted by role and retention policy.
+      responses:
+        '204':
+          description: Purge accepted/completed according to service contract
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/uploads:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Uploads]
+      operationId: createUploadSession
+      summary: Create resumable upload session
+      description: Reserves quota and allocates a tenant-scoped object upload.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUploadRequest'
+      responses:
+        '201':
+          description: Upload session created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UploadSession'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/uploads/{upload_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/UploadId'
+    get:
+      tags: [Uploads]
+      operationId: getUploadSession
+      summary: Get upload session status
+      responses:
+        '200':
+          description: Upload session state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UploadSession'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/uploads/{upload_id}/parts/{part_number}/authorization:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/UploadId'
+      - name: part_number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    post:
+      tags: [Uploads]
+      operationId: authorizeUploadPart
+      summary: Obtain short-lived authorization for upload part
+      responses:
+        '200':
+          description: Scoped upload authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TransferAuthorization'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/uploads/{upload_id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/UploadId'
+    post:
+      tags: [Uploads]
+      operationId: completeUpload
+      summary: Complete and verify multipart upload
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteUploadRequest'
+      responses:
+        '200':
+          description: Upload completed and content finalized
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UploadCompletion'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/uploads/{upload_id}/abort:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/UploadId'
+    post:
+      tags: [Uploads]
+      operationId: abortUpload
+      summary: Abort upload session
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Upload aborted or already inactive
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/download-grants:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Downloads]
+      operationId: createDownloadGrant
+      summary: Authorize download of a file version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDownloadGrantRequest'
+      responses:
+        '200':
+          description: Short-lived download authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DownloadGrant'
+                  request_id:
+                    $ref: '#/components/schemas/RequestId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      tags: [Versions]
+      operationId: listNodeVersions
+      summary: List immutable versions of a file
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Version page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/versions/{version_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+      - $ref: '#/components/parameters/VersionId'
+    get:
+      tags: [Versions]
+      operationId: getNodeVersion
+      summary: Get immutable version metadata
+      responses:
+        '200':
+          description: Version metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ObjectVersion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/versions/{version_id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+      - $ref: '#/components/parameters/VersionId'
+    post:
+      tags: [Versions]
+      operationId: restoreNodeVersion
+      summary: Restore a historical version as current
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreVersionRequest'
+      responses:
+        '200':
+          description: Restored version state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/versions/{version_id}/download-grants:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+      - $ref: '#/components/parameters/VersionId'
+    post:
+      tags: [Downloads]
+      operationId: createVersionDownloadGrant
+      summary: Authorize download of a specified historical version
+      responses:
+        '200':
+          description: Short-lived version download authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DownloadGrant'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-roots:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Synchronization]
+      operationId: listSyncRoots
+      summary: List configured sync roots
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Sync root page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncRootPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [Synchronization]
+      operationId: createSyncRoot
+      summary: Create explicit user-selected sync root
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSyncRootRequest'
+      responses:
+        '201':
+          description: Sync root created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRoot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-roots/{root_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/RootId'
+    patch:
+      tags: [Synchronization]
+      operationId: updateSyncRoot
+      summary: Pause, resume, or update sync root policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSyncRootRequest'
+      responses:
+        '200':
+          description: Sync root updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncRoot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [Synchronization]
+      operationId: deleteSyncRoot
+      summary: Remove sync configuration without deleting cloud files
+      responses:
+        '204':
+          description: Sync root configuration removed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-sessions:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Synchronization]
+      operationId: startSyncSession
+      summary: Start a synchronization session
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartSyncSessionRequest'
+      responses:
+        '201':
+          description: Sync session created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-sessions/{session_id}/changes:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/SyncSessionId'
+    get:
+      tags: [Synchronization]
+      operationId: getSyncChanges
+      summary: Fetch changes after an opaque tenant-scoped cursor
+      parameters:
+        - name: cursor
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Change feed page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-sessions/{session_id}/cursor:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/SyncSessionId'
+    put:
+      tags: [Synchronization]
+      operationId: commitSyncCursor
+      summary: Commit cursor after client successfully applies changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommitSyncCursorRequest'
+      responses:
+        '204':
+          description: Cursor committed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-sessions/{session_id}/manifest:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/SyncSessionId'
+    post:
+      tags: [Synchronization]
+      operationId: submitSyncManifest
+      summary: Submit bounded local manifest for reconciliation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncManifestRequest'
+      responses:
+        '200':
+          description: Per-item reconciliation decisions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncManifestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-sessions/{session_id}/operations:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/SyncSessionId'
+    post:
+      tags: [Synchronization]
+      operationId: submitSyncOperations
+      summary: Submit batch sync operations
+      description: Each item has an independent result; the batch is not atomic by default.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncOperationsRequest'
+      responses:
+        '200':
+          description: Per-operation outcomes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-conflicts:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Synchronization]
+      operationId: listSyncConflicts
+      summary: List unresolved sync conflicts
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [open, resolved, dismissed]
+            default: open
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Conflict page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncConflictPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/sync-conflicts/{conflict_id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ConflictId'
+    post:
+      tags: [Synchronization]
+      operationId: resolveSyncConflict
+      summary: Resolve a sync conflict
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveSyncConflictRequest'
+      responses:
+        '200':
+          description: Conflict resolution result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SyncConflict'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/nodes/{node_id}/shares:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Sharing]
+      operationId: createShare
+      summary: Create a scoped share link
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateShareRequest'
+      responses:
+        '201':
+          description: Share created; raw capability URL is returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CreatedShare'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/shares:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Sharing]
+      operationId: listShares
+      summary: List shares created in tenant
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Share page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/shares/{share_id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ShareId'
+    get:
+      tags: [Sharing]
+      operationId: getShare
+      summary: Get share metadata
+      responses:
+        '200':
+          description: Share metadata, excluding raw secret token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Share'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [Sharing]
+      operationId: revokeShare
+      summary: Revoke a share link
+      responses:
+        '204':
+          description: Share revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /public-shares/redeem:
+    post:
+      tags: [Sharing]
+      operationId: redeemPublicShare
+      summary: Redeem public share capability token
+      description: |
+        Public endpoint. The capability token is sent in the POST body, never in
+        the URL. Successful redemption returns a narrow, short-lived redemption
+        handle, not tenant membership or general cloud access.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedeemShareRequest'
+      responses:
+        '200':
+          description: Share redeemed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ShareRedemption'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /public-share-redemptions/{redemption_id}/download-grants:
+    parameters:
+      - $ref: '#/components/parameters/RedemptionId'
+    post:
+      tags: [Sharing, Downloads]
+      operationId: createPublicShareDownloadGrant
+      summary: Create download grant from scoped redemption
+      description: |
+        Public capability endpoint. The redemption handle is an unguessable,
+        short-lived capability bound to one share and allowed action. It does
+        not grant tenant membership.
+      security: []
+      responses:
+        '200':
+          description: Short-lived download authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DownloadGrant'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /tenants/{tenant_id}/audit-events:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      summary: List authorized tenant audit events
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Audit event page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    OAuth2PKCE:
+      type: oauth2
+      description: |
+        Native applications are public OAuth clients and must use Authorization
+        Code with PKCE (S256). Do not embed a client secret in desktop or mobile
+        application binaries. Authorization and token URLs are placeholders and
+        must be replaced with the selected identity provider endpoints.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://identity.grid.example/oauth2/authorize
+          tokenUrl: https://identity.grid.example/oauth2/token
+          scopes:
+            openid: Authenticate the user
+            profile: Read basic profile information
+            email: Read email address when collected
+            grid:cloud: Access authorized GRID cloud services
+      x-pkce-required: true
+      x-pkce-method: S256
+
+  parameters:
+    TenantId:
+      name: tenant_id
+      in: path
+      required: true
+      description: Requested tenant context; server must authorize membership.
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    NodeId:
+      name: node_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    UploadId:
+      name: upload_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    VersionId:
+      name: version_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    RootId:
+      name: root_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    SyncSessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    ConflictId:
+      name: conflict_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    ShareId:
+      name: share_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    RedemptionId:
+      name: redemption_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ResourceId'
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor scoped to tenant, query, and sort order.
+      schema:
+        type: string
+        minLength: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique key for one logical mutation; scope is principal, tenant, and operation.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Resource ETag/revision previously obtained from the server.
+      schema:
+        type: string
+    XRequestId:
+      name: X-Request-ID
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+
+  headers:
+    ETag:
+      description: Opaque resource revision for conditional updates.
+      schema:
+        type: string
+    RetryAfter:
+      description: Number of seconds to wait before retrying.
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    Problem:
+      description: Unexpected or default API error
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BadRequest:
+      description: Malformed request
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Missing, invalid, or expired authentication
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Authenticated caller is not authorized
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found or deliberately concealed
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Resource state or idempotency conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionFailed:
+      description: ETag or revision does not match
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationError:
+      description: Request violates business validation
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: Request payload exceeds configured limit
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    RateLimited:
+      description: Rate limit or abuse protection triggered
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Gone:
+      description: Expired or no longer available capability/resource
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    ResourceId:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Opaque identifier; not an authorization credential.
+    RequestId:
+      type: string
+      maxLength: 128
+    Timestamp:
+      type: string
+      format: date-time
+    Digest:
+      type: object
+      required: [algorithm, value]
+      properties:
+        algorithm:
+          type: string
+          enum: [SHA-256]
+        value:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
+    PageInfo:
+      type: object
+      required: [has_more]
+      properties:
+        next_cursor:
+          type: string
+          description: Opaque cursor; absent when there is no next page.
+        has_more:
+          type: boolean
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        request_id:
+          type: string
+        retryable:
+          type: boolean
+        violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationViolation'
+    ValidationViolation:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+        reason:
+          type: string
+        message:
+          type: string
+    User:
+      type: object
+      required: [id, account_status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+        account_status:
+          type: string
+          enum: [active, suspended, pending, closed]
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+    Tenant:
+      type: object
+      required: [id, tenant_type, display_name, status, encryption_mode, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        tenant_type:
+          type: string
+          enum: [personal, organization]
+        display_name:
+          type: string
+        status:
+          type: string
+          enum: [active, suspended, closing, closed]
+        encryption_mode:
+          type: string
+          enum: [managed_at_rest]
+          description: Future modes require explicit design and review before publication.
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    TenantMembershipSummary:
+      type: object
+      required: [tenant, role, membership_status]
+      properties:
+        tenant:
+          $ref: '#/components/schemas/Tenant'
+        role:
+          type: string
+        membership_status:
+          type: string
+          enum: [invited, active, suspended, revoked]
+    Membership:
+      type: object
+      required: [tenant_id, user_id, role, membership_status, created_at]
+      properties:
+        tenant_id:
+          $ref: '#/components/schemas/ResourceId'
+        user_id:
+          $ref: '#/components/schemas/ResourceId'
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+        membership_status:
+          type: string
+          enum: [invited, active, suspended, revoked]
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    Session:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        device_id:
+          $ref: '#/components/schemas/ResourceId'
+        status:
+          type: string
+          enum: [active, revoked, expired]
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        last_seen_at:
+          $ref: '#/components/schemas/Timestamp'
+    Device:
+      type: object
+      required: [id, platform, device_name, device_status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        platform:
+          type: string
+          enum: [windows, linux, android, macos]
+        device_name:
+          type: string
+        app_version:
+          type: string
+        device_status:
+          type: string
+          enum: [active, revoked, lost, retired]
+        last_seen_at:
+          $ref: '#/components/schemas/Timestamp'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        revoked_at:
+          $ref: '#/components/schemas/Timestamp'
+    Quota:
+      type: object
+      required: [storage_limit_bytes, storage_used_bytes, remaining_storage_bytes, as_of]
+      properties:
+        storage_limit_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        storage_used_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        transfer_limit_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        transfer_used_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        max_devices:
+          type: integer
+          minimum: 0
+        max_members:
+          type: integer
+          minimum: 0
+        remaining_storage_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        as_of:
+          $ref: '#/components/schemas/Timestamp'
+    NodeCapabilities:
+      type: object
+      properties:
+        download:
+          type: boolean
+        rename:
+          type: boolean
+        move:
+          type: boolean
+        delete:
+          type: boolean
+        version_history:
+          type: boolean
+        share:
+          type: boolean
+    Node:
+      type: object
+      required: [id, node_type, revision, created_at, updated_at, capabilities]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        node_type:
+          type: string
+          enum: [file, folder]
+        name:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        current_version_id:
+          $ref: '#/components/schemas/ResourceId'
+        revision:
+          type: string
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+        deleted_at:
+          $ref: '#/components/schemas/Timestamp'
+        capabilities:
+          $ref: '#/components/schemas/NodeCapabilities'
+    ObjectVersion:
+      type: object
+      required: [id, node_id, version_number, size_bytes, content_hash, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        version_number:
+          type: integer
+          format: int64
+          minimum: 1
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        created_by:
+          $ref: '#/components/schemas/ResourceId'
+        retention_until:
+          $ref: '#/components/schemas/Timestamp'
+    CreateTenantRequest:
+      type: object
+      required: [tenant_type, display_name]
+      properties:
+        tenant_type:
+          type: string
+          enum: [personal, organization]
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+    UpdateTenantRequest:
+      type: object
+      minProperties: 1
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+    InviteMemberRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, member, viewer]
+    UpdateMembershipRequest:
+      type: object
+      minProperties: 1
+      properties:
+        role:
+          type: string
+          enum: [owner, admin, member, viewer]
+        membership_status:
+          type: string
+          enum: [active, suspended, revoked]
+    RegisterDeviceRequest:
+      type: object
+      required: [platform, device_name]
+      properties:
+        platform:
+          type: string
+          enum: [windows, linux, android, macos]
+        device_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        app_version:
+          type: string
+          maxLength: 64
+        device_public_key:
+          type: string
+          description: Reserved; do not use until device-key lifecycle is implemented.
+    UpdateDeviceRequest:
+      type: object
+      minProperties: 1
+      properties:
+        device_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+    CreateFolderRequest:
+      type: object
+      required: [name]
+      properties:
+        parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+    UpdateNodeRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+    MoveNodeRequest:
+      type: object
+      required: [destination_parent_id, conflict_policy]
+      properties:
+        destination_parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        conflict_policy:
+          type: string
+          enum: [fail, keep_both]
+    RestoreNodeRequest:
+      type: object
+      properties:
+        destination_parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        conflict_policy:
+          type: string
+          enum: [fail, keep_both]
+    CreateUploadRequest:
+      type: object
+      required: [parent_id, name, size_bytes, source]
+      properties:
+        parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        mime_type:
+          type: string
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+        source:
+          type: string
+          enum: [user_upload, sync]
+    UploadSession:
+      type: object
+      required: [upload_id, node_id, upload_mode, expires_at, status]
+      properties:
+        upload_id:
+          $ref: '#/components/schemas/ResourceId'
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        upload_mode:
+          type: string
+          enum: [single, multipart]
+        part_size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        part_count:
+          type: integer
+          minimum: 1
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        status:
+          type: string
+          enum: [created, uploading, completing, completed, aborted, expired, failed]
+    TransferAuthorization:
+      type: object
+      required: [method, url, expires_at]
+      properties:
+        part_number:
+          type: integer
+          minimum: 1
+        method:
+          type: string
+          enum: [PUT, GET]
+        url:
+          type: string
+          format: uri
+          description: Short-lived secret transfer URL; never log or persist long-term.
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+    UploadPartReceipt:
+      type: object
+      required: [part_number, etag]
+      properties:
+        part_number:
+          type: integer
+          minimum: 1
+        etag:
+          type: string
+        checksum:
+          type: string
+    CompleteUploadRequest:
+      type: object
+      required: [parts, content_hash]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/UploadPartReceipt'
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+    UploadCompletion:
+      type: object
+      required: [upload_id, node_id, version_id, status, size_bytes]
+      properties:
+        upload_id:
+          $ref: '#/components/schemas/ResourceId'
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        version_id:
+          $ref: '#/components/schemas/ResourceId'
+        status:
+          type: string
+          enum: [completed]
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+    CreateDownloadGrantRequest:
+      type: object
+      required: [version_id]
+      properties:
+        version_id:
+          $ref: '#/components/schemas/ResourceId'
+    DownloadGrant:
+      type: object
+      required: [download_id, method, url, expires_at, size_bytes, content_hash]
+      properties:
+        download_id:
+          $ref: '#/components/schemas/ResourceId'
+        method:
+          type: string
+          enum: [GET]
+        url:
+          type: string
+          format: uri
+          description: Short-lived secret transfer URL; never log or persist long-term.
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+    RestoreVersionRequest:
+      type: object
+      properties:
+        expected_current_revision:
+          type: string
+    SyncPolicy:
+      type: object
+      required: [direction, versioning_enabled]
+      properties:
+        direction:
+          type: string
+          enum: [two_way, upload_only, download_only]
+        include_patterns:
+          type: array
+          items:
+            type: string
+        exclude_patterns:
+          type: array
+          items:
+            type: string
+        versioning_enabled:
+          type: boolean
+    SyncRoot:
+      type: object
+      required: [id, root_node_id, root_status, policy, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        root_node_id:
+          $ref: '#/components/schemas/ResourceId'
+        device_id:
+          $ref: '#/components/schemas/ResourceId'
+        display_name:
+          type: string
+        root_status:
+          type: string
+          enum: [active, paused, revoked]
+        policy:
+          $ref: '#/components/schemas/SyncPolicy'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+    CreateSyncRootRequest:
+      type: object
+      required: [device_id, root_node_id, policy]
+      properties:
+        device_id:
+          $ref: '#/components/schemas/ResourceId'
+        root_node_id:
+          $ref: '#/components/schemas/ResourceId'
+        display_name:
+          type: string
+          maxLength: 120
+        policy:
+          $ref: '#/components/schemas/SyncPolicy'
+    UpdateSyncRootRequest:
+      type: object
+      minProperties: 1
+      properties:
+        root_status:
+          type: string
+          enum: [active, paused]
+        policy:
+          $ref: '#/components/schemas/SyncPolicy'
+    StartSyncSessionRequest:
+      type: object
+      required: [device_id, sync_root_id, client_protocol_version]
+      properties:
+        device_id:
+          $ref: '#/components/schemas/ResourceId'
+        sync_root_id:
+          $ref: '#/components/schemas/ResourceId'
+        client_cursor:
+          type: string
+        client_protocol_version:
+          type: integer
+          minimum: 1
+    SyncSession:
+      type: object
+      required: [session_id, server_cursor, lease_expires_at, protocol_version, max_manifest_items]
+      properties:
+        session_id:
+          $ref: '#/components/schemas/ResourceId'
+        server_cursor:
+          type: string
+        lease_expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        protocol_version:
+          type: integer
+        max_manifest_items:
+          type: integer
+          minimum: 1
+    ChangeEvent:
+      type: object
+      required: [change_id, sequence, change_type, occurred_at]
+      properties:
+        change_id:
+          $ref: '#/components/schemas/ResourceId'
+        sequence:
+          type: integer
+          format: int64
+        change_type:
+          type: string
+          enum: [node_created, node_updated, node_moved, node_deleted, version_created]
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        node_revision:
+          type: string
+        occurred_at:
+          $ref: '#/components/schemas/Timestamp'
+    CommitSyncCursorRequest:
+      type: object
+      required: [applied_cursor]
+      properties:
+        applied_cursor:
+          type: string
+          minLength: 1
+    SyncManifestItem:
+      type: object
+      required: [local_item_id, relative_path, node_type]
+      properties:
+        local_item_id:
+          type: string
+        relative_path:
+          type: string
+          description: Path relative to the selected sync root, never an absolute device path.
+        node_type:
+          type: string
+          enum: [file, folder]
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        modified_at:
+          $ref: '#/components/schemas/Timestamp'
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+    SyncManifestRequest:
+      type: object
+      required: [manifest_version, items]
+      properties:
+        manifest_version:
+          type: integer
+          enum: [1]
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/SyncManifestItem'
+    SyncManifestDecision:
+      type: object
+      required: [local_item_id, decision]
+      properties:
+        local_item_id:
+          type: string
+        decision:
+          type: string
+          enum: [unchanged, upload_required, download_required, metadata_update_required, conflict, excluded, permission_denied, unsupported]
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        node_revision:
+          type: string
+        conflict_id:
+          $ref: '#/components/schemas/ResourceId'
+    SyncManifestResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncManifestDecision'
+    SyncOperation:
+      type: object
+      required: [operation_id, operation_type, node_id]
+      properties:
+        operation_id:
+          type: string
+        operation_type:
+          type: string
+          enum: [create, update, move, delete]
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        base_revision:
+          type: string
+        destination_parent_id:
+          $ref: '#/components/schemas/ResourceId'
+        content_hash:
+          $ref: '#/components/schemas/Digest'
+        upload_id:
+          $ref: '#/components/schemas/ResourceId'
+    SyncOperationsRequest:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SyncOperation'
+    SyncOperationResult:
+      type: object
+      required: [operation_id, status]
+      properties:
+        operation_id:
+          type: string
+        status:
+          type: string
+          enum: [applied, conflict, rejected, failed]
+        new_revision:
+          type: string
+        conflict_id:
+          $ref: '#/components/schemas/ResourceId'
+        error_code:
+          type: string
+    SyncOperationsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncOperationResult'
+    SyncConflict:
+      type: object
+      required: [id, node_id, conflict_type, conflict_status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        device_id:
+          $ref: '#/components/schemas/ResourceId'
+        local_revision:
+          type: string
+        cloud_version_id:
+          $ref: '#/components/schemas/ResourceId'
+        conflict_type:
+          type: string
+        conflict_status:
+          type: string
+          enum: [open, resolved, dismissed]
+        resolution:
+          type: string
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        resolved_at:
+          $ref: '#/components/schemas/Timestamp'
+    ResolveSyncConflictRequest:
+      type: object
+      required: [resolution, expected_conflict_revision, client_operation_id]
+      properties:
+        resolution:
+          type: string
+          enum: [keep_local_as_new_version, keep_cloud, keep_both, manual_upload, manual_download]
+        expected_conflict_revision:
+          type: string
+        client_operation_id:
+          type: string
+    CreateShareRequest:
+      type: object
+      required: [expires_at, allow_preview]
+      properties:
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        password:
+          type: string
+          writeOnly: true
+          minLength: 10
+          maxLength: 256
+        max_downloads:
+          type: integer
+          minimum: 1
+        allow_preview:
+          type: boolean
+        recipient_restriction:
+          type: string
+          format: email
+    CreatedShare:
+      type: object
+      required: [share_id, share_url, expires_at, status]
+      properties:
+        share_id:
+          $ref: '#/components/schemas/ResourceId'
+        share_url:
+          type: string
+          format: uri
+          description: Contains one-time capability token; display once and never log.
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        max_downloads:
+          type: integer
+        status:
+          type: string
+          enum: [active]
+    Share:
+      type: object
+      required: [id, node_id, expires_at, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        node_id:
+          $ref: '#/components/schemas/ResourceId'
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        max_downloads:
+          type: integer
+        download_count:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+          enum: [active, revoked, expired, exhausted]
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        revoked_at:
+          $ref: '#/components/schemas/Timestamp'
+    RedeemShareRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          writeOnly: true
+          minLength: 32
+          maxLength: 512
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 256
+    ShareRedemption:
+      type: object
+      required: [redemption_id, share_id, expires_at, allowed_actions]
+      properties:
+        redemption_id:
+          $ref: '#/components/schemas/ResourceId'
+        share_id:
+          $ref: '#/components/schemas/ResourceId'
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        allowed_actions:
+          type: array
+          items:
+            type: string
+            enum: [preview, download]
+    UsageEvent:
+      type: object
+      required: [id, event_type, quantity, unit, occurred_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        event_type:
+          type: string
+        quantity:
+          type: integer
+          format: int64
+        unit:
+          type: string
+        occurred_at:
+          $ref: '#/components/schemas/Timestamp'
+    AuditEvent:
+      type: object
+      required: [id, actor_type, action, resource_type, result, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ResourceId'
+        actor_type:
+          type: string
+          enum: [user, service, admin, support, system]
+        actor_user_id:
+          $ref: '#/components/schemas/ResourceId'
+        actor_device_id:
+          $ref: '#/components/schemas/ResourceId'
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        result:
+          type: string
+          enum: [allowed, denied, failed]
+        request_id:
+          type: string
+        reason_code:
+          type: string
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+    NodePage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    MembershipPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Membership'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    DevicePage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Device'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    UsageEventPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageEvent'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    VersionPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObjectVersion'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    SyncRootPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncRoot'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    ChangePage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeEvent'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    SyncConflictPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncConflict'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    CreatedSharePageItem:
+      type: object
+      properties:
+        share:
+          $ref: '#/components/schemas/Share'
+    SharePage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Share'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+    AuditEventPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+        request_id:
+          $ref: '#/components/schemas/RequestId'

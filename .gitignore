@@ -1,0 +1,64 @@
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor and IDE
+*.swp
+*.swo
+*~
+.vs/
+*.user
+*.suo
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.local-secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Claude Code local state
+.claude/settings.local.json
+
+# Rust
+/target/
+
+# Windows
+bin/
+obj/
+
+# Android
+.gradle/
+.kotlin/
+local.properties
+
+# macOS / Xcode
+DerivedData/
+*.xcuserstate
+*.xcuserdatad/
+
+# JavaScript / TypeScript
+node_modules/
+dist/
+coverage/
+
+# Local application data (do not ignore project fixtures globally)
+/.local-data/
+/local-data/
+/data/local/
+
+# Logs and temporary files
+*.log
+.tmp/
+temp/
+.cache/
+
+# Private test data
+tests/fixtures/private/
