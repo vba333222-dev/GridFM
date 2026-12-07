@@ -103,14 +103,16 @@ be run on Linux before Linux is claimed supported.
 
 Tests written and passing on Windows 11: success with content and modified time, empty file,
 skipped verification, conflict with a file and with a directory, cancellation, source changed
-during copy, stale temporary left alone, bad sources and names, and provider-level no-replace
-rename, create-new and remove checks.
+during copy, stale temporary left alone, bad sources and names, an unwritable destination, an
+unreadable source (both enforced with real ACLs), a copy corrupted before read-back, and
+provider-level no-replace rename, create-new and remove checks. A 1 GiB copy passes as an
+ignored test: `cargo test --release -p grid-fs --test copy -- --ignored`.
 
 Not yet tested:
 
-- Permission denied on source or destination, and revoked access during a copy.
-- A write error part-way through (disk full, device removed).
-- Verification failure: there is no way yet to inject corruption into the read-back.
-- Large files beyond the 8 MiB cancellation fixture.
-- Linux runtime behaviour, including `RENAME_NOREPLACE` and filesystems that lack it.
+- Access revoked part-way through a copy.
+- A write error part-way through (disk full, device removed); there is no way yet to inject one.
+- Peak memory is bounded by design (one 64 KiB buffer) but was not measured.
+- Linux runtime behaviour, including `RENAME_NOREPLACE`, filesystems that lack it, and the
+  Linux permission tests (skipped when the user is not subject to permissions, such as root).
 - A same-size, same-timestamp rewrite of the source, which `SourceChanged` cannot see.

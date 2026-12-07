@@ -287,3 +287,171 @@ fn bad_sources_and_names_create_nothing() {
     }
     assert!(fixture.dest_names().is_empty());
 }
+
+/// Restores access on drop, so the fixture can always be removed.
+struct Restore(Box<dyn FnMut()>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// Denies the current user an access right on `path`. `None` if the OS does not enforce it
+/// for this user (for example, root on Linux), in which case the test must be skipped.
+#[cfg(windows)]
+fn deny(path: PathBuf, directory: bool) -> Option<Restore> {
+    use std::process::Command;
+    let user = std::env::var("USERNAME").unwrap();
+    // `W` stops new files appearing in a directory; `RD` stops reading a file's data.
+    let right = if directory { "W" } else { "RD" };
+    let run = |args: &[&str]| {
+        let status = Command::new("icacls")
+            .arg(&path)
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "icacls failed");
+    };
+    run(&["/deny", &format!("{user}:({right})")]);
+    let restore_path = path.clone();
+    Some(Restore(Box::new(move || {
+        let _ = Command::new("icacls")
+            .arg(&restore_path)
+            .args(["/remove:d", &user])
+            .output();
+    })))
+}
+
+#[cfg(target_os = "linux")]
+fn deny(path: PathBuf, directory: bool) -> Option<Restore> {
+    use std::os::unix::fs::PermissionsExt;
+    let set = |mode: u32| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    set(if directory { 0o500 } else { 0o000 });
+    let enforced = if directory {
+        fs::File::create(path.join("probe")).is_err()
+    } else {
+        fs::File::open(&path).is_err()
+    };
+    let restore_path = path.clone();
+    let restore = Restore(Box::new(move || {
+        let mode = if directory { 0o700 } else { 0o600 };
+        let _ = fs::set_permissions(&restore_path, fs::Permissions::from_mode(mode));
+    }));
+    if enforced {
+        Some(restore)
+    } else {
+        eprintln!("skipped: permissions are not enforced for this user");
+        None
+    }
+}
+
+#[test]
+fn an_unwritable_destination_fails_cleanly() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source("file"), b"abc").unwrap();
+    let Some(_restore) = deny(fixture.root.join("dest"), true) else {
+        return;
+    };
+
+    let report = fixture.copy("file", "copy");
+
+    assert!(
+        matches!(report.status, Status::Failed(Error::PermissionDenied)),
+        "{report:?}"
+    );
+    assert!(report.temporary_removed);
+    drop(_restore);
+    assert!(fixture.dest_names().is_empty());
+    assert_eq!(fs::read(fixture.source("file")).unwrap(), b"abc");
+}
+
+#[test]
+fn an_unreadable_source_fails_without_touching_the_destination() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source("file"), b"abc").unwrap();
+    let Some(_restore) = deny(fixture.source("file"), false) else {
+        return;
+    };
+
+    let report = fixture.copy("file", "copy");
+
+    assert!(
+        matches!(report.status, Status::Failed(Error::PermissionDenied)),
+        "{report:?}"
+    );
+    assert_eq!(report.bytes, 0);
+    assert!(report.temporary_removed);
+    assert!(fixture.dest_names().is_empty());
+}
+
+#[test]
+fn a_copy_that_does_not_read_back_identical_is_not_published() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source("file"), vec![1u8; 2 * 1024 * 1024]).unwrap();
+    let mut corrupted = false;
+
+    let report = fixture.copy_with(
+        "file",
+        "copy",
+        &Options::default(),
+        &AtomicBool::new(false),
+        |_| {
+            if !corrupted {
+                corrupted = true;
+                // Damages the first byte of the temporary after it was written.
+                let part = fixture
+                    .dest_names()
+                    .into_iter()
+                    .find(|n| n.starts_with(".grid-copy-"))
+                    .unwrap();
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .open(fixture.dest(&part))
+                    .unwrap();
+                file.write_all(&[99]).unwrap();
+            }
+        },
+    );
+
+    assert!(
+        matches!(report.status, Status::Failed(Error::VerifyFailed)),
+        "{report:?}"
+    );
+    assert!(!report.verified);
+    assert!(report.temporary_removed);
+    assert!(fixture.dest_names().is_empty());
+}
+
+/// Slow in debug builds: run with `cargo test --release -- --ignored`.
+#[test]
+#[ignore]
+fn a_large_file_copies_with_bounded_memory() {
+    use std::io::Seek;
+
+    let fixture = Fixture::new();
+    let size = 1024u64 * 1024 * 1024;
+    let file = fs::File::create(fixture.source("big")).unwrap();
+    file.set_len(size).unwrap();
+    drop(file);
+    // Make the head and tail differ from the zero fill.
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(fixture.source("big"))
+        .unwrap();
+    file.write_all(b"head").unwrap();
+    file.seek(std::io::SeekFrom::Start(size - 4)).unwrap();
+    file.write_all(b"tail").unwrap();
+    drop(file);
+
+    let report = fixture.copy("big", "copy");
+
+    assert!(
+        matches!(report.status, Status::Completed { .. }),
+        "{report:?}"
+    );
+    assert_eq!(report.bytes, size);
+    assert!(report.verified);
+    assert_eq!(fs::metadata(fixture.dest("copy")).unwrap().len(), size);
+}
