@@ -73,6 +73,8 @@ pub fn error_from_code(code: u32) -> Error {
     match code {
         // File or path not found, delete pending.
         2 | 3 | 303 => Error::NotFound,
+        // `ERROR_FILE_EXISTS` and `ERROR_ALREADY_EXISTS`.
+        80 | 183 => Error::Exists,
         5 => Error::PermissionDenied,
         // `ERROR_DIRECTORY`.
         267 => Error::NotADirectory,
@@ -341,6 +343,8 @@ mod tests {
     fn categorizes_error_codes() {
         assert!(matches!(error_from_code(2), Error::NotFound));
         assert!(matches!(error_from_code(303), Error::NotFound));
+        assert!(matches!(error_from_code(80), Error::Exists));
+        assert!(matches!(error_from_code(183), Error::Exists));
         assert!(matches!(error_from_code(5), Error::PermissionDenied));
         assert!(matches!(error_from_code(267), Error::NotADirectory));
         assert!(matches!(error_from_code(32), Error::Locked));

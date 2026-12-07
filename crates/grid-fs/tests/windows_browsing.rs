@@ -298,3 +298,61 @@ fn open_file_does_not_block_other_programs() {
     fs::write(fixture.path("file"), b"two").unwrap();
     fs::remove_file(fixture.path("file")).unwrap();
 }
+
+#[test]
+fn rename_no_replace_never_overwrites() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path("a"), b"first").unwrap();
+    fs::write(fixture.path("b"), b"second").unwrap();
+    fs::create_dir(fixture.path("dir")).unwrap();
+    let directory = Directory::open(&fixture.0).unwrap();
+
+    assert!(matches!(
+        directory.rename_no_replace(OsStr::new("a"), OsStr::new("b")),
+        Err(Error::Exists)
+    ));
+    assert!(matches!(
+        directory.rename_no_replace(OsStr::new("a"), OsStr::new("dir")),
+        Err(Error::Exists)
+    ));
+    assert_eq!(fs::read(fixture.path("a")).unwrap(), b"first");
+    assert_eq!(fs::read(fixture.path("b")).unwrap(), b"second");
+
+    directory
+        .rename_no_replace(OsStr::new("a"), OsStr::new("c"))
+        .unwrap();
+    assert!(!fixture.path("a").exists());
+    assert_eq!(fs::read(fixture.path("c")).unwrap(), b"first");
+    assert!(matches!(
+        directory.rename_no_replace(OsStr::new("c"), OsStr::new("..")),
+        Err(Error::InvalidName)
+    ));
+}
+
+#[test]
+fn create_file_never_opens_an_existing_name_and_remove_file_spares_directories() {
+    use std::io::Write;
+
+    let fixture = Fixture::new();
+    fs::write(fixture.path("old"), b"keep").unwrap();
+    fs::create_dir(fixture.path("dir")).unwrap();
+    let directory = Directory::open(&fixture.0).unwrap();
+
+    assert!(matches!(
+        directory.create_file(OsStr::new("old")),
+        Err(Error::Exists)
+    ));
+    assert_eq!(fs::read(fixture.path("old")).unwrap(), b"keep");
+    let mut created = directory.create_file(OsStr::new("new")).unwrap();
+    created.write_all(b"x").unwrap();
+    drop(created);
+    assert_eq!(fs::read(fixture.path("new")).unwrap(), b"x");
+
+    assert!(matches!(
+        directory.remove_file(OsStr::new("dir")),
+        Err(Error::NotAFile)
+    ));
+    assert!(fixture.path("dir").is_dir());
+    directory.remove_file(OsStr::new("new")).unwrap();
+    assert!(!fixture.path("new").exists());
+}

@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::time::SystemTime;
 use std::{fmt, io};
 
+#[cfg(any(windows, target_os = "linux"))]
+pub mod copy;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(any(windows, test))]
@@ -50,6 +52,12 @@ pub enum Error {
     /// A child name that is not a single path component.
     InvalidName,
     NotFound,
+    /// The name already exists; nothing was replaced.
+    Exists,
+    /// A copy source changed while it was being read.
+    SourceChanged,
+    /// A copy did not read back identical to its source.
+    VerifyFailed,
     PermissionDenied,
     NotADirectory,
     /// Not a regular file (a directory, device, pipe, or socket).
@@ -68,6 +76,9 @@ impl fmt::Display for Error {
         match self {
             Error::InvalidName => f.write_str("invalid entry name"),
             Error::NotFound => f.write_str("not found"),
+            Error::Exists => f.write_str("already exists"),
+            Error::SourceChanged => f.write_str("source changed during copy"),
+            Error::VerifyFailed => f.write_str("copy did not verify"),
             Error::PermissionDenied => f.write_str("permission denied"),
             Error::NotADirectory => f.write_str("not a directory"),
             Error::NotAFile => f.write_str("not a regular file"),
@@ -92,6 +103,7 @@ impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         match e.kind() {
             io::ErrorKind::NotFound => Error::NotFound,
+            io::ErrorKind::AlreadyExists => Error::Exists,
             io::ErrorKind::PermissionDenied => Error::PermissionDenied,
             io::ErrorKind::NotADirectory => Error::NotADirectory,
             _ => Error::Io(e),

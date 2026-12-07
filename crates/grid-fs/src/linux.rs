@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, fstat, openat, statat};
+use rustix::fs::{
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, Stat, fstat, openat, renameat_with,
+    statat, unlinkat,
+};
 use rustix::io::Errno;
 
 use crate::{EntryKind, Error, Metadata};
@@ -55,10 +58,7 @@ impl Directory {
 
     /// Opens an immediate child directory without following symbolic links.
     pub fn open_child(&self, name: &OsStr) -> Result<Self, Error> {
-        let bytes = name.as_bytes();
-        if matches!(bytes, b"" | b"." | b"..") || bytes.contains(&b'/') || bytes.contains(&0) {
-            return Err(Error::InvalidName);
-        }
+        check_child_name(name)?;
         Self::open_at(self.fd.as_fd(), name)
     }
 
@@ -69,10 +69,7 @@ impl Directory {
     /// cannot change what is read. `NONBLOCK` and `NOCTTY` keep a pipe or
     /// terminal from blocking or attaching here; both are ignored for regular files.
     pub fn open_file(&self, name: &OsStr) -> Result<File, Error> {
-        let bytes = name.as_bytes();
-        if matches!(bytes, b"" | b"." | b"..") || bytes.contains(&b'/') || bytes.contains(&0) {
-            return Err(Error::InvalidName);
-        }
+        check_child_name(name)?;
         let flags =
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
         let fd = match openat(self.fd.as_fd(), name, flags, Mode::empty()) {
@@ -88,6 +85,42 @@ impl Directory {
         }
     }
 
+    /// Creates a new empty child file for writing. Fails with `Error::Exists` if the
+    /// name is taken, so an existing file or link is never opened or truncated.
+    pub fn create_file(&self, name: &OsStr) -> Result<File, Error> {
+        check_child_name(name)?;
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        // The usual default; the process umask removes bits from it.
+        let mode = Mode::from_raw_mode(0o666);
+        openat(self.fd.as_fd(), name, flags, mode)
+            .map(File::from)
+            .map_err(io_error)
+    }
+
+    /// Renames a child to a new name in this directory, failing with
+    /// `Error::Exists` instead of replacing anything. Fails with an unsupported
+    /// error on a filesystem that cannot refuse to replace.
+    pub fn rename_no_replace(&self, from: &OsStr, to: &OsStr) -> Result<(), Error> {
+        check_child_name(from)?;
+        check_child_name(to)?;
+        let fd = self.fd.as_fd();
+        renameat_with(fd, from, fd, to, RenameFlags::NOREPLACE).map_err(|e| match e {
+            // `EINVAL` is how a filesystem without `RENAME_NOREPLACE` answers.
+            Errno::INVAL => Error::Io(std::io::ErrorKind::Unsupported.into()),
+            e => io_error(e),
+        })
+    }
+
+    /// Deletes a child that is not a directory. Meant for removing a file this
+    /// program created itself, such as a temporary; a link is removed, not followed.
+    pub fn remove_file(&self, name: &OsStr) -> Result<(), Error> {
+        check_child_name(name)?;
+        unlinkat(self.fd.as_fd(), name, AtFlags::empty()).map_err(|e| match e {
+            Errno::ISDIR => Error::NotAFile,
+            e => io_error(e),
+        })
+    }
     fn open_at(parent: BorrowedFd<'_>, name: &OsStr) -> Result<Self, Error> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         match openat(parent, name, flags, Mode::empty()) {
@@ -167,6 +200,14 @@ impl Iterator for Entries<'_> {
             }));
         }
     }
+}
+
+fn check_child_name(name: &OsStr) -> Result<(), Error> {
+    let bytes = name.as_bytes();
+    if matches!(bytes, b"" | b"." | b"..") || bytes.contains(&b'/') || bytes.contains(&0) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
 }
 
 fn io_error(e: Errno) -> Error {

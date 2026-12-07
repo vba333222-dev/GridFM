@@ -72,6 +72,7 @@ dependencies = [
 name = "grid-fs"
 version = "0.1.0"
 dependencies = [
+ "grid-hash",
  "rustix",
  "windows-sys",
 ]
@@ -80,7 +81,6 @@ dependencies = [
 name = "grid-hash"
 version = "0.1.0"
 dependencies = [
- "grid-fs",
  "sha2",
 ]
 

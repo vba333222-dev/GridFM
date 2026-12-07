@@ -18,6 +18,33 @@ pub enum Algorithm {
     Sha256,
 }
 
+/// Incremental SHA-256 for callers that already read the data themselves, such as a
+/// copy that hashes bytes as it writes them.
+pub struct Hasher(sha2::Sha256);
+
+impl Hasher {
+    pub fn new() -> Self {
+        use sha2::Digest;
+        Self(sha2::Sha256::new())
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        use sha2::Digest;
+        self.0.update(data);
+    }
+
+    pub fn finalize(self) -> [u8; 32] {
+        use sha2::Digest;
+        self.0.finalize().into()
+    }
+}
+
+impl Default for Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(Debug)]
 pub enum Status {
     /// The whole input was read.
@@ -41,9 +68,7 @@ pub struct Report {
 /// `cancel` is checked before every read, so cancellation takes effect within one
 /// buffer. `progress` receives the running byte count after every read.
 pub fn sha256(mut reader: impl Read, cancel: &AtomicBool, mut progress: impl FnMut(u64)) -> Report {
-    use sha2::{Digest, Sha256};
-
-    let mut hasher = Sha256::new();
+    let mut hasher = Hasher::new();
     let mut buffer = vec![0u8; BUFFER_BYTES];
     let mut size = 0u64;
     let status = loop {
@@ -53,7 +78,7 @@ pub fn sha256(mut reader: impl Read, cancel: &AtomicBool, mut progress: impl FnM
         match reader.read(&mut buffer) {
             Ok(0) => {
                 break Status::Completed {
-                    digest: hasher.finalize().into(),
+                    digest: hasher.finalize(),
                 };
             }
             Ok(n) => {

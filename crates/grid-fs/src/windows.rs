@@ -16,20 +16,23 @@ use std::time::SystemTime;
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION,
+    FILE_SYNCHRONOUS_IO_NONALERT, FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
     STATUS_DELETE_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
-    FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
-    GetFileInformationByHandleEx, SYNCHRONIZE,
+    DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
+    FileAttributeTagInfo, FileDispositionInfoEx, FileIdExtdDirectoryInfo,
+    FileIdExtdDirectoryRestartInfo, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx,
+    SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
@@ -113,6 +116,7 @@ impl Directory {
             &self.handle,
             &name,
             ACCESS,
+            FILE_OPEN,
             FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         ) {
             Ok(handle) => Self::admit(handle),
@@ -122,6 +126,7 @@ impl Directory {
                     &self.handle,
                     &name,
                     FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                    FILE_OPEN,
                     FILE_OPEN_REPARSE_POINT,
                 )
                 .and_then(|handle| tag_of(&handle));
@@ -179,6 +184,7 @@ impl Directory {
             &self.handle,
             &name,
             FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_OPEN,
             FILE_OPEN_REPARSE_POINT,
         )?;
         let (attributes, reparse) = tag_of(&handle)?;
@@ -191,6 +197,103 @@ impl Directory {
             return Err(Error::NotAFile);
         }
         Ok(File::from(handle))
+    }
+    /// Creates a new empty child file for writing. Fails with `Error::Exists` if the
+    /// name is taken, so an existing file is never opened or truncated.
+    pub fn create_file(&self, name: &OsStr) -> Result<File, Error> {
+        let name = child_name(name)?;
+        let handle = open_relative(
+            &self.handle,
+            &name,
+            FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE,
+        )?;
+        Ok(File::from(handle))
+    }
+
+    /// Renames a child file to a new name in this directory, failing with
+    /// `Error::Exists` instead of replacing anything.
+    pub fn rename_no_replace(&self, from: &OsStr, to: &OsStr) -> Result<(), Error> {
+        let (from, to) = (child_name(from)?, child_name(to)?);
+        let handle = self.open_plain_file(&from, DELETE)?;
+        // Room for the header and the name; `u64` units give the alignment the
+        // structure needs.
+        let name_bytes = to.len() * size_of::<u16>();
+        let mut buffer =
+            vec![0u64; (offset_of!(FILE_RENAME_INFORMATION, FileName) + name_bytes).div_ceil(8)];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        // SAFETY: `buffer` is zeroed, 8-aligned, and large enough for the header
+        // plus `to.len()` UTF-16 units written at `FileName`. No flag is set, so
+        // an existing target is not replaced. SetFileInformationByHandle rejects a
+        // root directory, hence the native call.
+        let status = unsafe {
+            (*info).RootDirectory = self.handle.as_raw_handle();
+            (*info).FileNameLength = name_bytes as u32;
+            std::ptr::copy_nonoverlapping(
+                to.as_ptr(),
+                std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+                to.len(),
+            );
+            let mut status_block: IO_STATUS_BLOCK = zeroed();
+            NtSetInformationFile(
+                handle.as_raw_handle(),
+                &mut status_block,
+                info.cast::<c_void>(),
+                size_of_val(buffer.as_slice()) as u32,
+                FileRenameInformationEx,
+            )
+        };
+        if status < 0 {
+            // SAFETY: a pure status code conversion.
+            return Err(error_from_code(unsafe { RtlNtStatusToDosError(status) }));
+        }
+        Ok(())
+    }
+
+    /// Deletes a child regular file. Meant for removing a file this program created
+    /// itself, such as a temporary; it refuses directories and every reparse point.
+    pub fn remove_file(&self, name: &OsStr) -> Result<(), Error> {
+        let name = child_name(name)?;
+        let handle = self.open_plain_file(&name, DELETE)?;
+        let info = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE,
+        };
+        // SAFETY: `info` is the input type of this class and outlives the call.
+        let succeeded = unsafe {
+            SetFileInformationByHandle(
+                handle.as_raw_handle(),
+                FileDispositionInfoEx,
+                std::ptr::from_ref(&info).cast::<c_void>(),
+                size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            )
+        };
+        if succeeded == 0 {
+            return Err(os_error(io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    /// Opens an existing child that is neither a directory nor any kind of reparse
+    /// point, with `access` in addition to the rights needed to check that.
+    fn open_plain_file(&self, name: &[u16], access: u32) -> Result<OwnedHandle, Error> {
+        let handle = open_relative(
+            &self.handle,
+            name,
+            access | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT,
+        )?;
+        let (attributes, reparse) = tag_of(&handle)?;
+        match reparse {
+            Reparse::None => {}
+            Reparse::Surrogate => return Err(Error::Link),
+            Reparse::Cloud | Reparse::Other => return Err(unsupported()),
+        }
+        if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return Err(Error::NotAFile);
+        }
+        Ok(handle)
     }
     /// Lists immediate children, lazily and in filesystem order. Drop the
     /// iterator to cancel.
@@ -324,6 +427,7 @@ fn open_relative(
     parent: &OwnedHandle,
     name: &[u16],
     access: u32,
+    disposition: u32,
     options: u32,
 ) -> Result<OwnedHandle, Error> {
     let bytes = u16::try_from(size_of_val(name)).map_err(|_| Error::InvalidName)?;
@@ -354,7 +458,7 @@ fn open_relative(
             null(),
             0,
             SHARE,
-            FILE_OPEN,
+            disposition,
             options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
             0,
@@ -380,7 +484,7 @@ fn reopen(handle: &OwnedHandle, follow_cloud: bool) -> Result<OwnedHandle, Error
     } else {
         FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
     };
-    open_relative(handle, &[], ACCESS, options)
+    open_relative(handle, &[], ACCESS, FILE_OPEN, options)
 }
 /// Fails closed unless a reopened handle is still an acceptable, same object.
 fn verify(handle: &OwnedHandle, cloud: bool, expected: Option<Identity>) -> Result<(), Error> {
@@ -439,6 +543,15 @@ fn os_error(error: io::Error) -> Error {
     match error.raw_os_error() {
         Some(code) => error_from_code(code as u32),
         None => error.into(),
+    }
+}
+
+fn child_name(name: &OsStr) -> Result<Vec<u16>, Error> {
+    let name: Vec<u16> = name.encode_wide().collect();
+    if win32::valid_child_name(&name) {
+        Ok(name)
+    } else {
+        Err(Error::InvalidName)
     }
 }
 
