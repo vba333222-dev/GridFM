@@ -20,8 +20,8 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE,
-    RtlNtStatusToDosError, STATUS_DELETE_PENDING, UNICODE_STRING,
+    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+    STATUS_DELETE_PENDING, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
@@ -29,7 +29,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
     FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
-    GetFileInformationByHandleEx, ReOpenFile, SYNCHRONIZE,
+    GetFileInformationByHandleEx, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
@@ -109,13 +109,22 @@ impl Directory {
         if !win32::valid_child_name(&name) {
             return Err(Error::InvalidName);
         }
-        match open_relative(&self.handle, &name, ACCESS, FILE_DIRECTORY_FILE) {
+        match open_relative(
+            &self.handle,
+            &name,
+            ACCESS,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        ) {
             Ok(handle) => Self::admit(handle),
             Err(Error::NotADirectory) => {
                 // Only chooses the error category, so a file link reads as a link.
-                let probe =
-                    open_relative(&self.handle, &name, FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0)
-                        .and_then(|handle| tag_of(&handle));
+                let probe = open_relative(
+                    &self.handle,
+                    &name,
+                    FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                    FILE_OPEN_REPARSE_POINT,
+                )
+                .and_then(|handle| tag_of(&handle));
                 match probe {
                     Ok((_, Reparse::Surrogate)) => Err(Error::Link),
                     _ => Err(Error::NotADirectory),
@@ -283,7 +292,8 @@ fn entry_of(record: Record, volume: Option<u64>) -> Entry {
     }
 }
 
-/// Opens `name` inside `parent`; a reparse point is opened itself, not followed.
+/// Opens `name` inside `parent`. Pass `FILE_OPEN_REPARSE_POINT` in `options` to open a
+/// reparse point itself instead of following it.
 fn open_relative(
     parent: &OwnedHandle,
     name: &[u16],
@@ -319,10 +329,7 @@ fn open_relative(
             0,
             SHARE,
             FILE_OPEN,
-            options
-                | FILE_OPEN_REPARSE_POINT
-                | FILE_OPEN_FOR_BACKUP_INTENT
-                | FILE_SYNCHRONOUS_IO_NONALERT,
+            options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
             0,
         )
@@ -341,19 +348,14 @@ fn open_relative(
 /// A new handle to the same object. `follow_cloud` lets the cloud provider
 /// process its reparse point.
 fn reopen(handle: &OwnedHandle, follow_cloud: bool) -> Result<OwnedHandle, Error> {
-    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
-    if !follow_cloud {
-        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
-    }
-    // SAFETY: `handle` is open for the duration of the call.
-    let reopened = unsafe { ReOpenFile(handle.as_raw_handle(), ACCESS, SHARE, flags) };
-    if reopened == INVALID_HANDLE_VALUE {
-        return Err(os_error(io::Error::last_os_error()));
-    }
-    // SAFETY: on success this is a new handle that nothing else owns.
-    Ok(unsafe { OwnedHandle::from_raw_handle(reopened) })
+    // `ReOpenFile` is denied on directory handles, so reopen through the handle itself.
+    let options = if follow_cloud {
+        FILE_DIRECTORY_FILE
+    } else {
+        FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
+    };
+    open_relative(handle, &[], ACCESS, options)
 }
-
 /// Fails closed unless a reopened handle is still an acceptable, same object.
 fn verify(handle: &OwnedHandle, cloud: bool, expected: Option<Identity>) -> Result<(), Error> {
     match tag_of(handle)?.1 {
