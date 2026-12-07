@@ -235,3 +235,23 @@ fn create_temporary(directory: &Directory) -> Result<(OsString, std::fs::File), 
     }
     Err(Error::Exists)
 }
+
+/// Names of `.grid-copy-*.part` files in `directory`: what an interrupted copy leaves
+/// behind. Only lists; deleting is the caller's decision, through
+/// `Directory::remove_file`. A name alone does not prove the copy is dead, so check
+/// that no copy is running in this directory first.
+pub fn find_temporaries(directory: &Directory) -> Result<Vec<OsString>, Error> {
+    let mut found = Vec::new();
+    for entry in directory.entries()? {
+        let entry = entry?;
+        let is_temporary = entry
+            .name
+            .to_str()
+            .is_some_and(|n| n.starts_with(".grid-copy-") && n.ends_with(".part"));
+        if is_temporary && entry.kind == crate::EntryKind::File {
+            found.push(entry.name);
+        }
+    }
+    found.sort();
+    Ok(found)
+}

@@ -455,3 +455,17 @@ fn a_large_file_copies_with_bounded_memory() {
     assert!(report.verified);
     assert_eq!(fs::metadata(fixture.dest("copy")).unwrap().len(), size);
 }
+
+#[test]
+fn leftover_temporaries_are_found_and_nothing_else() {
+    let fixture = Fixture::new();
+    fs::write(fixture.dest(".grid-copy-1-2-3.part"), b"x").unwrap();
+    fs::write(fixture.dest("report.part"), b"x").unwrap();
+    fs::write(fixture.dest(".grid-copy-notes.txt"), b"x").unwrap();
+    fs::create_dir(fixture.dest(".grid-copy-dir.part")).unwrap();
+
+    let found = grid_fs::copy::find_temporaries(&fixture.dest).unwrap();
+
+    assert_eq!(found, [OsStr::new(".grid-copy-1-2-3.part")]);
+    assert_eq!(fixture.dest_names().len(), 4, "listing removes nothing");
+}

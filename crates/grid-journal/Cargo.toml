@@ -1,0 +1,13 @@
+[package]
+name = "grid-journal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+grid-hash = { version = "0.1.0", path = "../grid-hash" }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+
+[dev-dependencies]
+grid-fs = { path = "../grid-fs" }
