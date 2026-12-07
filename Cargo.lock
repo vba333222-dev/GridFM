@@ -80,6 +80,7 @@ dependencies = [
 name = "grid-hash"
 version = "0.1.0"
 dependencies = [
+ "grid-fs",
  "sha2",
 ]
 

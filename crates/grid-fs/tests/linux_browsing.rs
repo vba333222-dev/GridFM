@@ -342,3 +342,57 @@ fn large_directory_is_listed_completely() {
     }
     assert_eq!(list(&Directory::open(&fixture.0).unwrap()).len(), 3000);
 }
+
+#[test]
+fn open_file_reads_regular_files_only() {
+    use std::io::Read;
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    fs::write(fixture.path("file"), b"hello").unwrap();
+    fs::create_dir(fixture.path("dir")).unwrap();
+    symlink(fixture.path("file"), fixture.path("link")).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        fixture.path("fifo"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    let directory = Directory::open(&fixture.0).unwrap();
+
+    let mut content = String::new();
+    directory
+        .open_file(OsStr::new("file"))
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content, "hello");
+
+    assert!(matches!(
+        directory.open_file(OsStr::new("dir")),
+        Err(Error::NotAFile)
+    ));
+    assert!(matches!(
+        directory.open_file(OsStr::new("fifo")),
+        Err(Error::NotAFile)
+    ));
+    assert!(matches!(
+        directory.open_file(OsStr::new("link")),
+        Err(Error::Link)
+    ));
+    assert!(matches!(
+        directory.open_file(OsStr::new("missing")),
+        Err(Error::NotFound)
+    ));
+    for name in ["", ".", "..", "a/b"] {
+        assert!(
+            matches!(
+                directory.open_file(OsStr::new(name)),
+                Err(Error::InvalidName)
+            ),
+            "{name:?}"
+        );
+    }
+}

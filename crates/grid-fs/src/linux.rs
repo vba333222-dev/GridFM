@@ -3,6 +3,7 @@
 //! All calls block; do not call them on a UI thread.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,6 +60,32 @@ impl Directory {
             return Err(Error::InvalidName);
         }
         Self::open_at(self.fd.as_fd(), name)
+    }
+
+    /// Opens an immediate child regular file for reading, without following
+    /// symbolic links.
+    ///
+    /// The type is checked on the opened descriptor, so a swap after opening
+    /// cannot change what is read. `NONBLOCK` and `NOCTTY` keep a pipe or
+    /// terminal from blocking or attaching here; both are ignored for regular files.
+    pub fn open_file(&self, name: &OsStr) -> Result<File, Error> {
+        let bytes = name.as_bytes();
+        if matches!(bytes, b"" | b"." | b"..") || bytes.contains(&b'/') || bytes.contains(&0) {
+            return Err(Error::InvalidName);
+        }
+        let flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let fd = match openat(self.fd.as_fd(), name, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            // `ELOOP` is how Linux refuses a final symbolic link under NOFOLLOW.
+            Err(Errno::LOOP) => return Err(Error::Link),
+            Err(e) => return Err(io_error(e)),
+        };
+        match fstat(&fd) {
+            Ok(stat) if file_type(&stat) == FileType::RegularFile => Ok(File::from(fd)),
+            Ok(_) => Err(Error::NotAFile),
+            Err(e) => Err(io_error(e)),
+        }
     }
 
     fn open_at(parent: BorrowedFd<'_>, name: &OsStr) -> Result<Self, Error> {

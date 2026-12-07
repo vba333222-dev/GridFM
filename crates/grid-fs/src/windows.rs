@@ -4,7 +4,7 @@
 //! provider lives here; record parsing and policy are in `win32.rs`.
 
 use std::ffi::{OsStr, OsString, c_void};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::{offset_of, size_of, size_of_val, zeroed};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -26,8 +26,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo,
     FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
     GetFileInformationByHandleEx, SYNCHRONIZE,
 };
@@ -166,6 +166,32 @@ impl Directory {
         }
     }
 
+    /// Opens an immediate child regular file for reading, without following links.
+    ///
+    /// Refuses links, directories, and any other reparse point. Cloud placeholders
+    /// are refused too, since reading one would download it.
+    pub fn open_file(&self, name: &OsStr) -> Result<File, Error> {
+        let name: Vec<u16> = name.encode_wide().collect();
+        if !win32::valid_child_name(&name) {
+            return Err(Error::InvalidName);
+        }
+        let handle = open_relative(
+            &self.handle,
+            &name,
+            FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_OPEN_REPARSE_POINT,
+        )?;
+        let (attributes, reparse) = tag_of(&handle)?;
+        match reparse {
+            Reparse::None => {}
+            Reparse::Surrogate => return Err(Error::Link),
+            Reparse::Cloud | Reparse::Other => return Err(unsupported()),
+        }
+        if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return Err(Error::NotAFile);
+        }
+        Ok(File::from(handle))
+    }
     /// Lists immediate children, lazily and in filesystem order. Drop the
     /// iterator to cancel.
     ///

@@ -52,6 +52,8 @@ pub enum Error {
     NotFound,
     PermissionDenied,
     NotADirectory,
+    /// Not a regular file (a directory, device, pipe, or socket).
+    NotAFile,
     /// The target is a link, which is never followed implicitly.
     Link,
     /// In use by another process.
@@ -68,6 +70,7 @@ impl fmt::Display for Error {
             Error::NotFound => f.write_str("not found"),
             Error::PermissionDenied => f.write_str("permission denied"),
             Error::NotADirectory => f.write_str("not a directory"),
+            Error::NotAFile => f.write_str("not a regular file"),
             Error::Link => f.write_str("link not followed"),
             Error::Locked => f.write_str("in use by another process"),
             Error::Unavailable => f.write_str("location unavailable"),

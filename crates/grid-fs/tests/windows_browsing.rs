@@ -230,3 +230,71 @@ fn removed_directory_is_not_reported_as_empty() {
         }
     }
 }
+
+#[test]
+fn open_file_reads_regular_files_only() {
+    use std::io::Read;
+
+    let fixture = Fixture::new();
+    fs::write(fixture.path("file"), b"hello").unwrap();
+    fs::create_dir(fixture.path("dir")).unwrap();
+    let directory = Directory::open(&fixture.0).unwrap();
+
+    let mut content = String::new();
+    directory
+        .open_file(OsStr::new("file"))
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content, "hello");
+
+    assert!(matches!(
+        directory.open_file(OsStr::new("dir")),
+        Err(Error::NotAFile)
+    ));
+    assert!(matches!(
+        directory.open_file(OsStr::new("missing")),
+        Err(Error::NotFound)
+    ));
+    for name in ["", ".", "..", r"a\b", "file:stream"] {
+        assert!(
+            matches!(
+                directory.open_file(OsStr::new(name)),
+                Err(Error::InvalidName)
+            ),
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn open_file_never_follows_links() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path("target"), b"secret").unwrap();
+    fs::create_dir(fixture.path("real")).unwrap();
+    junction(&fixture.path("junction"), &fixture.path("real"));
+    let directory = Directory::open(&fixture.0).unwrap();
+    assert!(matches!(
+        directory.open_file(OsStr::new("junction")),
+        Err(Error::Link)
+    ));
+    if symlink_file(fixture.path("target"), fixture.path("link")).is_ok() {
+        assert!(matches!(
+            directory.open_file(OsStr::new("link")),
+            Err(Error::Link)
+        ));
+    } else {
+        eprintln!("skipped: cannot create symbolic links");
+    }
+}
+
+#[test]
+fn open_file_does_not_block_other_programs() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path("file"), b"one").unwrap();
+    let directory = Directory::open(&fixture.0).unwrap();
+    let _open = directory.open_file(OsStr::new("file")).unwrap();
+    // Writing and deleting while it is open must still be allowed.
+    fs::write(fixture.path("file"), b"two").unwrap();
+    fs::remove_file(fixture.path("file")).unwrap();
+}
