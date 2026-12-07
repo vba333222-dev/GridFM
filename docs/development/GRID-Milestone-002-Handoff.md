@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-26  
 **Project:** GRID File Manager (Windows-first file manager)  
-**Status:** Committed; awaiting Windows native validation  
+**Status:** Superseded by `GRID-Milestone-004-Handoff.md`; Windows validation has since run  
 **Commit:** `8b5e331` — `feat(filesystem): implement cross-platform filesystem providers`
 
 ---
